@@ -45,6 +45,9 @@
     "app/api/video/longform/route.ts": {
       "maxDuration": 300
     },
+    "app/api/video/director-workflow/cut/route.ts": {
+      "maxDuration": 300
+    },
     "app/api/orchestrator/produce/route.ts": {
       "maxDuration": 300
     },

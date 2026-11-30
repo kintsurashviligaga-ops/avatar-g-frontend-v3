@@ -104,3 +104,51 @@ test('Phase 8.24: a double tap on Create film starts the film once (the button w
   await waitFor(() => expect(f.started).toEqual(['s1', 's2']));
   expect(fetchMock.mock.calls.filter((c) => c[0] === '/api/video/director-workflow/approve')).toHaveLength(1);
 });
+
+describe('Phase 8.28: partial failures', () => {
+  const memory = () => {
+    const m = new Map<string, string>();
+    const kv = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
+    return () => kv;
+  };
+
+  test('a reopened panel keeps the delivered scene and resumes the rendering one by its job id — nothing is started again', async () => {
+    const storage = memory();
+    const { saveFilm } = await import('@/lib/video/directorsWorkflow/filmStore');
+    saveFilm(storage(), { ...board(), status: 'approved' }, {
+      s1: { sceneId: 's1', state: 'done', videoUrl: 'https://cdn/s1.mp4', jobId: 'job-s1' },
+      s2: { sceneId: 's2', state: 'rendering', jobId: 'job-s2' },
+    });
+    const f = fakeDeps([]);
+    render(<DirectorStudio locale="en" onClose={() => {}} deps={f.deps} storage={storage} />);
+    await waitFor(() => expect(screen.getAllByTestId('dw-scene-run').map((n) => n.getAttribute('data-state'))).toEqual(['done', 'done']));
+    expect(f.started).toEqual([]);
+    await waitFor(() => expect(screen.getByTestId('dw-final-cut')).toBeTruthy());
+  });
+
+  test('credits run out mid-film: finished scenes stay, the rest pause unpaid, and "Render the remaining scenes" shows its price', async () => {
+    const three = (): DwProject => ({ ...board(), scenes: [...board().scenes, { ...emptyScene('s3'), order: 3, title: 'Three', action: 'A wolf howls.', firstFrame: 'none' }] });
+    const started: string[] = [];
+    let broke = true;
+    const deps: typeof fetchRunDeps = () => ({
+      start: async (s: DwScene) => {
+        started.push(s.id);
+        if (s.id === 's2' && broke) return { ok: false as const, error: 'insufficient_credits' };
+        return { ok: true as const, jobId: `job-${s.id}`, credits: 10 };
+      },
+      poll: async (jobId: string) => ({ state: 'ready' as const, videoUrl: `https://cdn/${jobId.slice(4)}.mp4` }),
+      wait: async () => {},
+    });
+    render(<DirectorStudio locale="en" onClose={() => {}} deps={deps} initial={three()} storage={memory()} />);
+    await act(async () => { fireEvent.click(screen.getByTestId('dw-approve')); });
+    await waitFor(() => expect(screen.getAllByTestId('dw-scene-run').map((n) => n.getAttribute('data-state'))).toEqual(['done', 'failed', 'blocked']));
+    expect(screen.getAllByTestId('dw-scene-run')[2]!.textContent).toMatch(/not charged/);
+    const rest = screen.getByTestId('dw-render-rest');
+    expect(rest.textContent).toMatch(/Credits ran out/);
+    expect(rest.textContent).toMatch(/Render the remaining scenes \(2\) ✦\d+/);
+    broke = false;
+    await act(async () => { fireEvent.click(within(rest).getByRole('button')); });
+    await waitFor(() => expect(screen.getAllByTestId('dw-scene-run').map((n) => n.getAttribute('data-state'))).toEqual(['done', 'done', 'done']));
+    expect(started).toEqual(['s1', 's2', 's2', 's3']);
+  });
+});
