@@ -300,3 +300,37 @@ describe('the code length (the Supabase project setting, 6–10 digits)', () => 
     err.mockRestore();
   });
 });
+
+describe('Phase 8.27: SIGNUP_BLOCK_DISPOSABLE', () => {
+  afterEach(() => { delete process.env.SIGNUP_BLOCK_DISPOSABLE; });
+
+  it('flag off (default): a throwaway address still registers as before', async () => {
+    mockGenerateLink.mockResolvedValueOnce(otp('123456'));
+    const res = await send({ email: 'bot1@mailinator.com', purpose: 'register', locale: 'ka' });
+    expect(res.status).toBe(200);
+  });
+
+  it('flag on: register and continue on a throwaway inbox are refused before any code is generated', async () => {
+    process.env.SIGNUP_BLOCK_DISPOSABLE = '1';
+    for (const purpose of ['register', 'continue']) {
+      const res = await send({ email: 'bot1@sub.yopmail.com', purpose, locale: 'ka' });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'disposable_email' });
+    }
+    expect(mockGenerateLink).not.toHaveBeenCalled();
+    expect(mail).not.toHaveBeenCalled();
+  });
+
+  it('flag on: sign-in and recovery on such an address are never blocked (no lock-out of existing accounts)', async () => {
+    process.env.SIGNUP_BLOCK_DISPOSABLE = '1';
+    mockGenerateLink.mockResolvedValue(otp('123456'));
+    expect((await send({ email: 'old@mailinator.com', purpose: 'signin', locale: 'ka' })).status).toBe(200);
+    expect((await send({ email: 'old@mailinator.com', purpose: 'recovery', locale: 'ka' })).status).toBe(200);
+  });
+
+  it('flag on: an ordinary address registers', async () => {
+    process.env.SIGNUP_BLOCK_DISPOSABLE = '1';
+    mockGenerateLink.mockResolvedValueOnce(otp('123456'));
+    expect((await send({ email: 'nino@gmail.com', purpose: 'register', locale: 'ka' })).status).toBe(200);
+  });
+});
