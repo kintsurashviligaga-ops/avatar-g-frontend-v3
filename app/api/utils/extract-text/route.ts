@@ -10,6 +10,7 @@
  */
 import { NextResponse, type NextRequest } from 'next/server';
 import { checkRateLimit, RATE_LIMITS } from '@/lib/api/rate-limit';
+import { MAX_PDF_PAGES, capExtractedText, docxWithinLimits, extractLimitsEnabled } from '@/lib/files/extractLimits';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
     if (!buf) return NextResponse.json({ text: '' });
 
     const mt = String(body.mimeType ?? '').toLowerCase();
+    const limits = extractLimitsEnabled();
     const isPdf = /pdf/.test(mt) || buf.subarray(0, 5).toString('latin1') === '%PDF-';
     // DOCX is a zip (magic PK\x03\x04); also match the office/word mime types.
     const isDocx = !isPdf && (/wordprocessingml|officedocument|msword|docx/.test(mt) || (buf[0] === 0x50 && buf[1] === 0x4b));
@@ -51,9 +53,11 @@ export async function POST(req: NextRequest) {
         // storyboard went generic. (pdf-parse had the same lambda problem.)
         const { extractText, getDocumentProxy } = await import('unpdf');
         const pdf = await getDocumentProxy(new Uint8Array(buf));
+        // Phase 8.27 (EXTRACT_TEXT_LIMITS): a PDF declaring hundreds of pages is not a script; refuse before parsing it.
+        if (limits && (pdf.numPages ?? 0) > MAX_PDF_PAGES) return NextResponse.json({ text: '' });
         const { text } = await extractText(pdf, { mergePages: true });
         const out = String(Array.isArray(text) ? text.join('\n') : text ?? '').replace(/\n{3,}/g, '\n\n').trim();
-        return NextResponse.json({ text: out });
+        return NextResponse.json({ text: limits ? capExtractedText(out) : out });
       } catch {
         return NextResponse.json({ text: '' });
       }
@@ -61,12 +65,15 @@ export async function POST(req: NextRequest) {
 
     if (isDocx) {
       try {
+        // Phase 8.27 (EXTRACT_TEXT_LIMITS): read the ZIP directory first, so a zip bomb is refused before mammoth inflates it.
+        if (limits && !docxWithinLimits(buf)) return NextResponse.json({ text: '' });
         const mammoth = await import('mammoth');
         const extract = (mammoth as { extractRawText?: (o: { buffer: Buffer }) => Promise<{ value: string }> }).extractRawText
           ?? (mammoth as { default?: { extractRawText: (o: { buffer: Buffer }) => Promise<{ value: string }> } }).default?.extractRawText;
         if (!extract) return NextResponse.json({ text: '' });
         const r = await extract({ buffer: buf });
-        return NextResponse.json({ text: String(r?.value ?? '').trim() });
+        const out = String(r?.value ?? '').trim();
+        return NextResponse.json({ text: limits ? capExtractedText(out) : out });
       } catch {
         return NextResponse.json({ text: '' });
       }

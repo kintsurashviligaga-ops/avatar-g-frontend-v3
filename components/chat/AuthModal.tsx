@@ -94,7 +94,7 @@ const COPY = {
     name: 'სახელი', newPassword: 'პაროლი', pwHint: `მინიმუმ ${MIN_PASSWORD} სიმბოლო`, finish: 'დასრულება', later: 'პაროლს მოგვიანებით დავაყენებ',
     newPwTitle: 'ახალი პაროლი', newPwSub: 'კოდი დადასტურდა. აირჩიე ახალი პაროლი — სხვა მოწყობილობებზე ანგარიშიდან გამოხვალ.',
     repeat: 'გაიმეორე პაროლი', savePw: 'პაროლის შენახვა', saved: 'პაროლი შეიცვალა.',
-    errEmail: 'შეიყვანე სწორი ელფოსტა.', errPhone: 'შეიყვანე ტელეფონის ნომერი, მაგ. 599 12 34 56.',
+    errEmail: 'შეიყვანე სწორი ელფოსტა.', errDisposable: 'დროებითი ელფოსტით ანგარიშის შექმნა არ შეიძლება. გამოიყენე შენი მუდმივი ელფოსტა ან Google.', errPhone: 'შეიყვანე ტელეფონის ნომერი, მაგ. 599 12 34 56.',
     errPassword: 'პაროლი არასწორია.', errCredentials: 'ელფოსტა ან პაროლი არასწორია.',
     errWeak: `პაროლი უნდა იყოს მინიმუმ ${MIN_PASSWORD} სიმბოლო.`, errPwned: 'ეს პაროლი ძალიან გავრცელებულია — აირჩიე სხვა.',
     errNameIsPassword: 'სახელის ველში პაროლი წერია. ჩაწერე სახელი ან დატოვე ცარიელი.',
@@ -128,7 +128,7 @@ const COPY = {
     name: 'Name', newPassword: 'Password', pwHint: `At least ${MIN_PASSWORD} characters`, finish: 'Finish', later: "I'll set a password later",
     newPwTitle: 'Choose a new password', newPwSub: 'Code confirmed. Choose a new password — your other devices will be signed out.',
     repeat: 'Repeat the password', savePw: 'Save password', saved: 'Password changed.',
-    errEmail: 'Enter a valid email address.', errPhone: 'Enter a phone number with the country code, e.g. +995 599 12 34 56.',
+    errEmail: 'Enter a valid email address.', errDisposable: 'Accounts can’t be created with a temporary email. Use your own email or Google.', errPhone: 'Enter a phone number with the country code, e.g. +995 599 12 34 56.',
     errPassword: 'That password is not correct.', errCredentials: 'Email or password is not correct.',
     errWeak: `Use at least ${MIN_PASSWORD} characters.`, errPwned: 'That password is too common — choose another one.',
     errNameIsPassword: 'The Name field holds your password. Enter your name, or leave it empty.',
@@ -162,7 +162,7 @@ const COPY = {
     name: 'Имя', newPassword: 'Пароль', pwHint: `Минимум ${MIN_PASSWORD} символов`, finish: 'Готово', later: 'Задам пароль позже',
     newPwTitle: 'Новый пароль', newPwSub: 'Код подтверждён. Придумайте новый пароль — на других устройствах мы выполним выход.',
     repeat: 'Повторите пароль', savePw: 'Сохранить пароль', saved: 'Пароль изменён.',
-    errEmail: 'Введите корректный адрес эл. почты.', errPhone: 'Введите номер с кодом страны, напр. +995 599 12 34 56.',
+    errEmail: 'Введите корректный адрес эл. почты.', errDisposable: 'Нельзя создать аккаунт на временную почту. Используйте свою почту или Google.', errPhone: 'Введите номер с кодом страны, напр. +995 599 12 34 56.',
     errPassword: 'Неверный пароль.', errCredentials: 'Неверная почта или пароль.',
     errWeak: `Минимум ${MIN_PASSWORD} символов.`, errPwned: 'Этот пароль слишком распространён — выберите другой.',
     errNameIsPassword: 'В поле «Имя» указан пароль. Введите имя или оставьте поле пустым.',
@@ -395,6 +395,7 @@ export default function AuthModal({ open, locale, onClose, onAuthed, initialMode
     }
     if (res.status === 410 || j?.error === 'client_outdated') return t.errOutdated;
     if (j?.error === 'invalid_email') return t.errEmail;
+    if (j?.error === 'disposable_email') return t.errDisposable;
     // mail_not_configured / not_configured / send_failed carry an operator-facing message: say what a person can do.
     return t.errSend;
   }, [locale, supabaseOr, t]);

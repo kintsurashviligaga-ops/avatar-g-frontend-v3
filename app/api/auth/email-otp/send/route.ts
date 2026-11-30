@@ -4,6 +4,7 @@ import type { GenerateLinkParams } from '@supabase/supabase-js';
 import { checkRateLimit, checkRateLimitByKey, RATE_LIMITS } from '@/lib/api/rate-limit';
 import { createServiceRoleClient, isSupabaseConfiguredServer } from '@/lib/supabase/server';
 import { accountExists } from '@/lib/auth/accountStatus';
+import { refuseDisposableSignup } from '@/lib/auth/disposableEmail';
 import { withoutMailto } from '@/lib/auth/identifier';
 import {
   buildOtpEmail,
@@ -83,6 +84,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'client_outdated' }, { status: 410 });
   }
   const locale = normalizeLocale(body?.locale);
+
+  // Phase 8.27 (SIGNUP_BLOCK_DISPOSABLE, off by default): a NEW account on a throwaway inbox is refused before any code
+  // is generated, so the free trial cannot be farmed with zero-effort addresses. Sign-in and recovery are never checked.
+  if ((purpose === 'register' || purpose === 'continue') && refuseDisposableSignup(email)) {
+    return NextResponse.json({ error: 'disposable_email' }, { status: 400 });
+  }
 
   // Delivery must be configured. /api/mail/send fails OPEN because a missing newsletter is harmless; an
   // auth code that silently is not sent locks the user out with no explanation, so this fails LOUD.
