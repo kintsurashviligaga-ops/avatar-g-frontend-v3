@@ -72,8 +72,14 @@ function SceneRunLine({ locale, run, onRerun }: { locale: Lang; run: DwSceneRun;
     starting: tr(locale, 'იწყება…', 'Starting…', 'Запуск…'),
     rendering: tr(locale, 'მზადდება…', 'Rendering…', 'Рендер…'),
     done: tr(locale, 'მზადაა ✓', 'Ready ✓', 'Готово ✓'),
-    failed: run.refunded ? tr(locale, 'ვერ შედგა · თანხა დაბრუნდა', 'Failed · refunded', 'Не удалось · возвращено') : tr(locale, 'ვერ შედგა', 'Failed', 'Не удалось'),
-    blocked: tr(locale, 'ელოდება წინა სცენას', 'Waits for the previous scene', 'Ждёт предыдущую сцену'),
+    failed: run.refunded ? tr(locale, 'ვერ შედგა · თანხა დაბრუნდა', 'Failed · refunded', 'Не удалось · возвращено')
+      // Phase 8.28: a scene this browser stopped watching is resumed (not paid again); an unanswered start may be charged.
+      : run.error === 'poll_timeout' ? tr(locale, 'პასუხი დაგვიანდა · „თავიდან" ძველ რენდერს შეამოწმებს, ხელახლა არ ჩამოგეჭრება', 'No answer yet · Re-render checks the same render, no second charge', 'Нет ответа · «Повторить» проверит тот же рендер, без второго списания')
+        : run.error === 'start_unknown' ? tr(locale, 'კავშირი გაწყდა · ჯერ ბიბლიოთეკა და ბალანსი შეამოწმე', 'Connection lost · check the Library and balance first', 'Связь прервалась · сначала проверьте библиотеку и баланс')
+          : tr(locale, 'ვერ შედგა', 'Failed', 'Не удалось'),
+    blocked: run.error === 'run_halted'
+      ? tr(locale, 'შეჩერებულია · არ დაწყებულა, არ ჩამოგეჭრა', 'Paused · not started, not charged', 'Приостановлено · не начато, не списано')
+      : tr(locale, 'ელოდება წინა სცენას', 'Waits for the previous scene', 'Ждёт предыдущую сцену'),
   };
   return (
     <div className="mt-2 rounded-xl bg-app-bg p-2" data-testid="dw-scene-run" data-state={run.state}>

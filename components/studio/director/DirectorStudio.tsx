@@ -8,9 +8,14 @@
  * (lib/video/directorsWorkflow/runner) starts each scene through …/scene — charged when it starts — and polls the shared
  * status route, which refunds a failed scene. Each card shows its own state and preview; a failed scene re-renders alone.
  * Once every scene is delivered, the final cut (FinalCutPanel, PR D) joins the clips, with an optional whole-film music bed.
+ *
+ * Phase 8.28 (partial failures): the approved film and its runs are kept in this browser (filmStore), so a closed panel
+ * or a reload brings back the delivered clips and resumes a rendering scene by its job id (no new charge). A billing
+ * refusal halts the run; "Render the remaining scenes" then starts only scenes with no clip, resuming any it lost track of.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { deliveredClips, quoteProject, runFilm, type DwPollResult, type DwProject, type DwQuote, type DwRuns, type DwScene, type DwStartResult } from '@/lib/video/directorsWorkflow';
+import { deliveredClips, isResumableRun, pendingScenes, quoteProject, resumableJobs, runFilm, type DwPollResult, type DwProject, type DwQuote, type DwRuns, type DwScene, type DwStartResult } from '@/lib/video/directorsWorkflow';
+import { browserFilmStorage, clearFilm, loadFilm, restoredRuns, saveFilm } from '@/lib/video/directorsWorkflow/filmStore';
 import { DirectorBoard } from './DirectorBoard';
 import { FinalCutPanel } from './FinalCutPanel';
 
@@ -41,35 +46,43 @@ export function fetchRunDeps(project: DwProject, signal?: AbortSignal) {
   return { start, poll, wait };
 }
 
-export function DirectorStudio({ locale, onClose, deps = fetchRunDeps, initial }: {
+export function DirectorStudio({ locale, onClose, deps = fetchRunDeps, initial, storage = browserFilmStorage }: {
   locale: Lang;
   /** A board to reopen (tests). */
   initial?: DwProject;
   onClose: () => void;
   /** Tests inject a fake network. */
   deps?: typeof fetchRunDeps;
+  /** Where the approved film is kept across a reload (tests inject a fake). */
+  storage?: typeof browserFilmStorage;
 }) {
-  const [runs, setRuns] = useState<DwRuns>({});
+  // A film approved earlier in this browser (and not older than 6 days) comes back with its clips and its runs.
+  const [saved] = useState(() => (initial ? null : loadFilm(storage())));
+  const [runs, setRuns] = useState<DwRuns>(() => (saved ? restoredRuns(saved.runs) : {}));
   const [running, setRunning] = useState(false);
   // Phase 8.24: the approve call (balance + price check) takes a moment before the film starts running. During that
   // gap "Create film" used to stay pressable, so a double tap started the same film twice (two renders, two charges).
   const [approving, setApproving] = useState(false);
   const approvingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const approved = useRef<DwProject | null>(null);
+  const approved = useRef<DwProject | null>(saved?.project ?? null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  // Every run update is saved, so a reload never loses a paid scene's clip or job id.
+  useEffect(() => {
+    if (approved.current && Object.keys(runs).length > 0) saveFilm(storage(), approved.current, runs);
+  }, [runs, storage]);
 
   const delivered = (r: DwRuns): Record<string, string> =>
     Object.fromEntries(Object.values(r).filter((x) => x.state === 'done' && x.videoUrl).map((x) => [x.sceneId, x.videoUrl!]));
 
-  const go = useCallback(async (project: DwProject, only?: string[]) => {
+  const go = useCallback(async (project: DwProject, only?: string[], resume: Record<string, string> = {}) => {
     const ac = new AbortController();
     abort.current = ac;
     setRunning(true);
     const prior = delivered(runs);
     try {
-      await runFilm(project, { ...deps(project, ac.signal), signal: ac.signal, onUpdate: (r) => setRuns((old) => ({ ...old, ...r })) }, only, prior);
+      await runFilm(project, { ...deps(project, ac.signal), signal: ac.signal, onUpdate: (r) => setRuns((old) => ({ ...old, ...r })) }, only, prior, resume);
     } finally {
       setRunning(false);
     }
@@ -101,9 +114,20 @@ export function DirectorStudio({ locale, onClose, deps = fetchRunDeps, initial }
       return;
     }
     approved.current = project;
+    clearFilm(storage());
     setRuns({});
     await go(project);
-  }, [go, locale, running]);
+  }, [go, locale, running, storage]);
+
+  // A reopened film whose scenes were rendering picks them up again: polled by job id, nothing charged.
+  const resumedOnce = useRef(false);
+  useEffect(() => {
+    if (resumedOnce.current || !saved) return;
+    resumedOnce.current = true;
+    const jobs = resumableJobs(restoredRuns(saved.runs));
+    const live = Object.keys(jobs).filter((id) => restoredRuns(saved.runs)[id]?.state === 'rendering');
+    if (live.length > 0) void go(saved.project, live, jobs);
+  }, [go, saved]);
 
   const onRerun = useCallback((sceneId: string) => {
     const p = approved.current;
@@ -113,7 +137,16 @@ export function DirectorStudio({ locale, onClose, deps = fetchRunDeps, initial }
     const from = after.findIndex((s) => s.id === sceneId);
     const ids = [sceneId];
     for (let i = from + 1; i < after.length && after[i]!.firstFrame === 'previous' && runs[after[i]!.id]?.state === 'blocked'; i += 1) ids.push(after[i]!.id);
-    void go(p, ids);
+    // A scene this browser stopped watching is resumed by its job id, not started (and paid for) a second time.
+    void go(p, ids, isResumableRun(runs[sceneId]) ? { [sceneId]: runs[sceneId]!.jobId! } : {});
+  }, [go, running, runs]);
+
+  // Every scene with no clip yet: failed, blocked, halted or never started. Resumable jobs are polled, not restarted.
+  const onRenderRest = useCallback(() => {
+    const p = approved.current;
+    if (!p || running) return;
+    const ids = pendingScenes(p, runs);
+    if (ids.length > 0) void go(p, ids, resumableJobs(runs));
   }, [go, running, runs]);
 
   // The final cut appears once every scene of the approved board has a clip (and nothing is rendering).
@@ -122,8 +155,27 @@ export function DirectorStudio({ locale, onClose, deps = fetchRunDeps, initial }
     ? [...film.scenes].sort((a, b) => a.order - b.order).map((s) => ({ sceneId: s.id, url: runs[s.id]!.videoUrl! }))
     : null;
 
+  const missing = film && !running && Object.keys(runs).length > 0 ? pendingScenes(film, runs) : [];
+  const halted = Object.values(runs).find((r) => r.error === 'run_halted')?.cause;
+  const restNotice = halted === 'insufficient_credits' || halted === '402'
+    ? tr(locale, 'ბალანსი ამოიწურა. დაასრულებული სცენები შენახულია; შეავსე ბალანსი და გააგრძელე.', 'Credits ran out. Finished scenes are kept; top up and carry on.', 'Кредиты закончились. Готовые сцены сохранены; пополните баланс и продолжите.')
+    : halted
+      ? tr(locale, 'ფილმი შეჩერდა. დასრულებული სცენები შენახულია.', 'The film paused. Finished scenes are kept.', 'Фильм приостановлен. Готовые сцены сохранены.')
+      : null;
+  // The price of what "render the rest" will START: a resumed job was charged when it first started.
+  const resumable = resumableJobs(runs);
+  const restCredits = film ? quoteProject(film).scenes.filter((q) => missing.includes(q.sceneId) && !resumable[q.sceneId]).reduce((n, q) => n + q.credits, 0) : 0;
+  const restPanel = missing.length > 0 ? (
+    <div className="mt-3 rounded-2xl bg-app-elevated p-3" data-testid="dw-render-rest">
+      {restNotice && <p className="mb-2 text-[12.5px] text-app-muted" role="status">{restNotice}</p>}
+      <button type="button" className="min-h-[44px] w-full rounded-full bg-app-accent px-4 text-[13px] font-semibold text-app-bg" onClick={onRenderRest}>
+        {tr(locale, `დარჩენილი სცენების შექმნა (${missing.length}) ✦${restCredits}`, `Render the remaining scenes (${missing.length}) ✦${restCredits}`, `Создать оставшиеся сцены (${missing.length}) ✦${restCredits}`)}
+      </button>
+    </div>
+  ) : null;
+
   return (
-    <DirectorBoard locale={locale} onClose={onClose} initial={initial} onApprove={(p, q) => void onApprove(p, q)} runs={runs} running={running} approving={approving} notice={notice} onRerun={onRerun}
-      after={film && cutClips ? <FinalCutPanel locale={locale} project={film} clips={cutClips} /> : null} />
+    <DirectorBoard locale={locale} onClose={onClose} initial={initial ?? saved?.project} onApprove={(p, q) => void onApprove(p, q)} runs={runs} running={running} approving={approving} notice={notice} onRerun={onRerun}
+      after={film && cutClips ? <FinalCutPanel locale={locale} project={film} clips={cutClips} /> : restPanel} />
   );
 }
